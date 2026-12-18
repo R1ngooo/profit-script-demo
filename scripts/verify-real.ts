@@ -65,7 +65,7 @@ function expect(name: string, actual: number, expected: number, tolerance = 0.02
 
 const byPlatform = new Map(summary.platforms.map((pnl) => [pnl.platform, pnl]))
 
-expect('订单行数', dataset.orders.length, 528733, 0)
+expect('订单行数', dataset.orders.length, 656227, 0)
 expect('历史数据文件数（应为 0）', dataset.files.filter((file) => file.path.includes('历史数据')).length, 0, 0)
 expect(
   '历史数据忽略提示',
@@ -74,9 +74,15 @@ expect(
   0,
 )
 expect('平台数', summary.platforms.length, 7, 0)
-expect('状态组合数', summary.statusPairs.length, 98, 0)
-expect('缺失成本 SKU 数', summary.missingCosts.length, 406, 0)
+expect('状态组合数', summary.statusPairs.length, 100, 0)
+expect('缺失成本 SKU 数', summary.missingCosts.length, 166, 0)
 expect('月消耗表文件数', dataset.files.filter((file) => file.kind === 'ad').length, 1, 0)
+expect(
+  '商务订单非当期提示',
+  summary.warnings.some((warning) => warning.includes('全部未能匹配到本期订单')) ? 1 : 0,
+  1,
+  0,
+)
 
 const PLATFORM_EXPECTATIONS: Array<{
   platform: string
@@ -88,13 +94,13 @@ const PLATFORM_EXPECTATIONS: Array<{
   commission: number
   gross: number
 }> = [
-  { platform: '快手', settled: 943031.9, refund: 341618.1, qty: 17299, cost: 241204.03, ad: 575582.44, commission: 1091.67, gross: 125153.76 },
-  { platform: '视频号', settled: 2248534.5, refund: 869954, qty: 34568, cost: 511142.68, ad: 1231305.09, commission: 200953.92, gross: 305132.81 },
-  { platform: '抖音', settled: 12960094.07, refund: 5527114.48, qty: 233270, cost: 3957830.03, ad: 6118049.65, commission: 459551.83, gross: 2424662.56 },
-  { platform: '天猫', settled: 3081728.92, refund: 55927.69, qty: 91165, cost: 890898.67, ad: 1450889.08, commission: 0, gross: 739941.17 },
-  { platform: '拼多多', settled: 2312418.72, refund: 1175307.79, qty: 41435, cost: 663872.67, ad: 1007730.58, commission: 0, gross: 640815.47 },
-  { platform: '京东', settled: 182582.45, refund: 21678.68, qty: 3799, cost: 58694.6, ad: 84975.33, commission: 0, gross: 38912.52 },
-  { platform: '小红书', settled: 29920.1, refund: 7738.2, qty: 558, cost: 10345.44, ad: 8140.84, commission: 0, gross: 11433.82 },
+  { platform: '快手', settled: 1816358.3, refund: 710166.3, qty: 25642, cost: 557349.25, ad: 944602.78, commission: 0, gross: 314406.27 },
+  { platform: '视频号', settled: 1800710.47, refund: 490554.79, qty: 28421, cost: 498002.97, ad: 885741.43, commission: 0, gross: 416966.07 },
+  { platform: '抖音', settled: 16050381.12, refund: 8236571.35, qty: 293811, cost: 5320155.21, ad: 6880095.36, commission: 0, gross: 3850130.55 },
+  { platform: '天猫', settled: 4515614.09, refund: 96666.28, qty: 73325, cost: 1294556.27, ad: 2685384.4, commission: 0, gross: 535673.42 },
+  { platform: '拼多多', settled: 2545890.07, refund: 1339121.98, qty: 43507, cost: 838945.84, ad: 994937.76, commission: 0, gross: 712006.47 },
+  { platform: '京东', settled: 327403.6, refund: 50079.1, qty: 4689, cost: 91775.67, ad: 163533.27, commission: 0, gross: 72094.66 },
+  { platform: '小红书', settled: 27174, refund: 7909.9, qty: 475, cost: 8663.04, ad: 9371.23, commission: 0, gross: 9139.73 },
 ]
 
 for (const item of PLATFORM_EXPECTATIONS) {
@@ -113,21 +119,21 @@ for (const item of PLATFORM_EXPECTATIONS) {
   expect(`${item.platform} 粗算毛利`, pnl.grossProfit, item.gross, 0.1)
 }
 
-expect('合计预估结算金额', summary.totals.settledSales, 21758310.66)
-expect('合计产品成本', summary.totals.productCost, 6333988.12, 0.1)
-expect('合计达人佣金', summary.totals.commission, 661597.42, 0.05)
-expect('合计广告费', summary.totals.adSpend, 10476673.01, 0.05)
-expect('合计毛利', summary.totals.grossProfit, 4286052.11, 0.1)
+expect('合计预估结算金额', summary.totals.settledSales, 27083531.65)
+expect('合计产品成本', summary.totals.productCost, 8609448.25, 0.1)
+expect('合计达人佣金', summary.totals.commission, 0, 0.05)
+expect('合计广告费', summary.totals.adSpend, 12563666.23, 0.05)
+expect('合计毛利', summary.totals.grossProfit, 5910417.17, 0.1)
 expect('佣金记录数', summary.commission.totalRecords, 55395, 0)
 expect('佣金总额', summary.commission.totalAmount, 1252306.77, 0.05)
-expect('佣金计入毛利', summary.commission.matchedAmount, 661597.42, 0.05)
-expect('佣金退款不计', summary.commission.refundAmount, 289723.9, 0.05)
-expect('佣金未匹配金额', summary.commission.unmatchedAmount, 300985.45, 0.05)
+expect('佣金计入毛利', summary.commission.matchedAmount, 0, 0.05)
+expect('佣金退款不计', summary.commission.refundAmount, 0, 0.05)
+expect('佣金未匹配金额', summary.commission.unmatchedAmount, 1252306.77, 0.05)
 expect('团长服务费记录', summary.commission.leaderFeeRecords, 12587, 0)
 expect(
   '缺失成本件数',
   Math.round(summary.missingCosts.reduce((sum, item) => sum + item.settledQty, 0)),
-  72467,
+  2214,
   0,
 )
 

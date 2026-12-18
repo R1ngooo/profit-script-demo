@@ -148,6 +148,52 @@ describe('订单源多版本表头识别', () => {
     expect(result.rows[0].qty).toBe(3)
   })
 
+  it('识别 11 月新版抖音格式（签收用，含商家编码）', async () => {
+    const file = await writeWorkbook(
+      '签收用',
+      {
+        A: '主订单编号',
+        B: '子订单编号',
+        C: '商品数量',
+        D: '商品ID',
+        E: '商家编码',
+        F: '产品名称',
+        I: '销售金额',
+        AK: '订单提交时间',
+        AR: '订单状态',
+        AY: '售后状态',
+        BP: '店铺',
+        M: '是否刷单',
+      },
+      {
+        A: 'DY-NOV-1',
+        B: 'DY-NOV-1',
+        C: 2,
+        D: '10001',
+        E: 'SKU-NOV',
+        F: '11月商品',
+        I: 119.8,
+        AK: '2026-11-01 08:00:00',
+        AR: '已完成',
+        AY: '无',
+        BP: '抖音店',
+        M: '否',
+      },
+    )
+    const result = await readOrderFile(file, '抖音')
+    expect(result.variant).toBe('2026.11+')
+    expect(result.sheetName).toBe('签收用')
+    expect(result.rows[0]).toMatchObject({
+      orderNo: 'DY-NOV-1',
+      sku: 'SKU-NOV',
+      productName: '11月商品',
+      qty: 2,
+      salesAmount: 119.8,
+      orderStatus: '已完成',
+      shop: '抖音店',
+    })
+  })
+
   it('表头完全不匹配时报错并列出工作表', async () => {
     const file = await writeWorkbook('随便', { A: '订单号' }, { A: 'X' })
     await expect(readOrderFile(file, '快手')).rejects.toThrow('未找到匹配的订单表')

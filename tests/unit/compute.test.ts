@@ -275,6 +275,22 @@ describe('computeSummary', () => {
     expect(included.totals.adSpend).toBeCloseTo(170)
   })
 
+  it('佣金记录全部未匹配时提示检查商务订单是否当期数据', () => {
+    const dataset = datasetWith([row({ orderNo: 'S1', salesAmount: 100, sku: 'A' })])
+    dataset.commission = {
+      records: [
+        { platform: '快手', orderNo: 'OTHER-MONTH', sku: 'A', amount: 10, mode: 'line', sourceFile: 'biz.xlsx', sheet: 'Sheet1' },
+      ],
+      leaderRecords: [],
+      duplicateCount: 0,
+      duplicateConflicts: 0,
+      warnings: [],
+    }
+    const summary = computeSummary(dataset, configWith())
+    expect(summary.commission.matchedAmount).toBe(0)
+    expect(summary.commission.warnings.some((warning) => warning.includes('全部未能匹配到本期订单'))).toBe(true)
+  })
+
   it('缺失成本建议价 = 客单价 × 33%', () => {
     const dataset = datasetWith([
       row({ sku: 'D', productName: '大王美背', salesAmount: 100, qty: 2 }),

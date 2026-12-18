@@ -168,15 +168,34 @@ try {
   const summaryApi = await apiJson('/api/summary')
   if (summaryApi?.platforms?.length === 7) pass('七个平台均已加载（快手/视频号/抖音/天猫/拼多多/京东/小红书）')
   else fail(`平台数量异常：${summaryApi?.platforms?.length}`)
-  if ((summaryApi?.commission?.matchedAmount ?? 0) > 0) {
-    pass(
-      `达人佣金自动匹配：计入毛利 ¥${summaryApi.commission.matchedAmount.toFixed(2)}（${summaryApi.commission.matchedRecords} 条）`,
-    )
+  const commissionStats = summaryApi?.commission ?? {}
+  if ((commissionStats.totalRecords ?? 0) > 0) {
+    if ((commissionStats.matchedAmount ?? 0) > 0) {
+      pass(
+        `达人佣金自动匹配：计入毛利 ¥${commissionStats.matchedAmount.toFixed(2)}（${commissionStats.matchedRecords} 条）`,
+      )
+    } else if ((summaryApi.warnings ?? []).some((warning) => warning.includes('全部未能匹配到本期订单'))) {
+      pass(
+        `商务订单非本期数据：${commissionStats.totalRecords} 条佣金均未匹配，面板已提示（达人佣金按 0 计）`,
+      )
+    } else {
+      fail('达人佣金全部未匹配但缺少「商务订单是否当期」提示')
+    }
   } else {
-    fail('达人佣金未匹配到任何记录')
+    fail('未读取到任何达人佣金记录')
   }
-  if ((summaryApi?.commission?.matchedRecords ?? 0) >= 5000) pass('抖音订单级达人佣金匹配生效')
-  else fail(`抖音佣金匹配条数偏少：${summaryApi?.commission?.matchedRecords}`)
+  if ((commissionStats.matchedRecords ?? 0) > 0) {
+    pass(`达人佣金匹配条数：${commissionStats.matchedRecords}`)
+  } else if ((commissionStats.unmatchedRecords ?? 0) > 0) {
+    pass(`达人佣金未匹配条数：${commissionStats.unmatchedRecords}（待更新商务订单）`)
+  } else {
+    fail('达人佣金无匹配/未匹配统计')
+  }
+  if ((summaryApi?.totals?.adSpend ?? 0) > 0 && (summaryApi?.adSpendByPlatform?.length ?? 0) > 0) {
+    pass(`广告费已解析：合计 ¥${summaryApi.totals.adSpend.toFixed(2)}，覆盖 ${summaryApi.adSpendByPlatform.length} 个平台`)
+  } else {
+    fail('广告费未解析')
+  }
   if ((summaryApi?.warnings ?? []).every((warning) => !warning.includes('有广告消耗但没有订单源'))) {
     pass('新平台订单源已覆盖广告平台')
   } else {

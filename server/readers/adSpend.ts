@@ -15,7 +15,10 @@ export interface AdSpendData {
   sourceFile: string
 }
 
-/** 读取月消耗表「汇总」页：L=电商平台，H=消耗，F=产品 */
+/**
+ * 读取月消耗表「汇总」页：按表头自动定位「电商平台」「消耗」「产品」列。
+ * 兼容 10 月格式（L=电商平台、H=消耗、F=产品）与 11 月格式（M=电商平台、H=消耗、F=产品）及后续列位调整。
+ */
 export async function readAdSpend(filePath: string): Promise<AdSpendData> {
   const workbook = await openWorkbook(filePath)
   const sheet = await findSheet(workbook, '汇总')
@@ -24,6 +27,9 @@ export async function readAdSpend(filePath: string): Promise<AdSpendData> {
 
   const result: AdSpendData = { byPlatform: {}, byProduct: {}, rows: 0, warnings: [], sourceFile: path.basename(filePath) }
   let headerRow = 0
+  let platformLetter = ''
+  let spendLetter = ''
+  let productLetter = ''
   let fatal: Error | null = null
   let streamRef: Readable | null = null
 
@@ -32,22 +38,28 @@ export async function readAdSpend(filePath: string): Promise<AdSpendData> {
 
   const handleRow = (row: SheetRow) => {
     if (!headerRow) {
-      if (toText(row.cells['L'] ?? '') === '电商平台' && toText(row.cells['H'] ?? '') === '消耗') {
+      for (const [letter, value] of Object.entries(row.cells)) {
+        const text = toText(value)
+        if (!platformLetter && text === '电商平台') platformLetter = letter
+        if (!spendLetter && text === '消耗') spendLetter = letter
+        if (!productLetter && text === '产品') productLetter = letter
+      }
+      if (platformLetter && spendLetter) {
         headerRow = row.row
         return
       }
       if (row.row > 8) {
-        fatal = new Error('月消耗表「汇总」页表头异常（期望 L 列「电商平台」、H 列「消耗」）')
+        fatal = new Error('月消耗表「汇总」页表头异常（未找到「电商平台」与「消耗」列）')
         streamRef?.destroy(fatal)
       }
       return
     }
 
-    const rawPlatform = toText(row.cells['L'] ?? '')
+    const rawPlatform = toText(row.cells[platformLetter] ?? '')
     if (!rawPlatform) return
     const platform = normalizePlatform(rawPlatform)
-    const spend = parseMoney(row.cells['H'] ?? '')
-    const product = toText(row.cells['F'] ?? '')
+    const spend = parseMoney(row.cells[spendLetter] ?? '')
+    const product = productLetter ? toText(row.cells[productLetter] ?? '') : ''
     result.rows += 1
     result.byPlatform[platform] = (result.byPlatform[platform] ?? 0) + spend
     if (product) {
@@ -65,7 +77,7 @@ export async function readAdSpend(filePath: string): Promise<AdSpendData> {
     throw error
   }
   if (fatal) throw fatal
-  if (!headerRow) throw new Error('月消耗表「汇总」页表头异常（期望 L 列「电商平台」、H 列「消耗」）')
+  if (!headerRow) throw new Error('月消耗表「汇总」页表头异常（未找到「电商平台」与「消耗」列）')
 
   return result
 }

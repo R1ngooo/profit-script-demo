@@ -400,11 +400,16 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
   const unmatchedAmount = sumBy((acc) => acc.unmatchedAmount)
   const skuMismatchRecords = sumBy((acc) => acc.skuMismatchRecords)
   const skuMismatchAmount = sumBy((acc) => acc.skuMismatchAmount)
+  const totalCommissionRecords = sumBy((acc) => acc.records)
+  const matchedCommissionRecords = sumBy((acc) => acc.matchedRecords)
   const missingCommissionPlatforms = orderPlatformNames.filter((name) => !commissionAcc.has(name))
   if (unmatchedRecords > 0) {
     commissionWarnings.push(
       `达人佣金有 ${unmatchedRecords} 条记录未能匹配到订单（金额 ${unmatchedAmount.toFixed(2)}），已按 0 计`,
     )
+  }
+  if (totalCommissionRecords > 0 && matchedCommissionRecords === 0 && includedOrders > 0) {
+    commissionWarnings.push('达人佣金记录全部未能匹配到本期订单，请确认 excel/商务订单 是否已更新为当期（本月）数据')
   }
   if (skuMismatchRecords > 0) {
     commissionWarnings.push(
