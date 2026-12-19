@@ -115,6 +115,8 @@ export function platformFromPath(relativePath: string): string {
   if (fromFile) return fromFile
   if (text.includes('精选联盟')) return '抖音'
   if (text.includes('淘宝')) return '天猫'
+  // 新导入的商务订单用「微信订单总表」命名，对应视频号
+  if (text.includes('微信')) return '视频号'
   return ''
 }
 

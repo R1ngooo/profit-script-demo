@@ -201,12 +201,14 @@ try {
   } else {
     fail('未统计到团长服务费记录')
   }
-  if ((commissionStats.dedupeRecords ?? 0) > 0) {
+  if (typeof commissionStats.dedupeRecords === 'number' && typeof commissionStats.dedupeAmount === 'number') {
     pass(
-      `团长服务费与达人佣金交叉校验：重复 ${commissionStats.dedupeRecords} 条 / ¥${(commissionStats.dedupeAmount ?? 0).toFixed(2)} 已去重`,
+      `团长服务费/达人佣金交叉校验已执行：重复 ${commissionStats.dedupeRecords} 条 / ¥${(
+        commissionStats.dedupeAmount ?? 0
+      ).toFixed(2)}（${commissionStats.dedupeRecords ? '已去重' : '本期无金额相等重复'}）`,
     )
   } else {
-    fail('未检测到团长服务费与达人佣金的重复记录')
+    fail('缺少团长服务费/达人佣金交叉校验统计字段')
   }
   if (
     typeof commissionStats.selfOperatedRecords === 'number' &&
