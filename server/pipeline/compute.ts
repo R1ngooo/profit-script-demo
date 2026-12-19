@@ -40,6 +40,7 @@ function emptyPnl(platform: string): PlatformPnl {
     techFee: 0,
     commercialInsurance: 0,
     commission: 0,
+    leaderFee: 0,
     adSpend: 0,
     grossProfit: 0,
     grossMargin: null,
@@ -92,6 +93,26 @@ interface CommissionAccumulator {
   refundAmount: number
   skuMismatchRecords: number
   skuMismatchAmount: number
+  /** 达人佣金中自营（名称含「洋奢」） */
+  selfRecords: number
+  selfAmount: number
+  /** 团长服务费（外部） */
+  leaderRecords: number
+  leaderAmount: number
+  leaderMatchedRecords: number
+  leaderMatchedAmount: number
+  leaderUnmatchedRecords: number
+  leaderUnmatchedAmount: number
+  leaderRefundRecords: number
+  leaderRefundAmount: number
+  leaderSelfRecords: number
+  leaderSelfAmount: number
+  dedupeRecords: number
+  dedupeAmount: number
+  dedupeMatchedRecords: number
+  dedupeMatchedAmount: number
+  leaderCountedRecords: number
+  leaderCountedAmount: number
 }
 
 function emptyCommissionAcc(): CommissionAccumulator {
@@ -106,6 +127,24 @@ function emptyCommissionAcc(): CommissionAccumulator {
     refundAmount: 0,
     skuMismatchRecords: 0,
     skuMismatchAmount: 0,
+    selfRecords: 0,
+    selfAmount: 0,
+    leaderRecords: 0,
+    leaderAmount: 0,
+    leaderMatchedRecords: 0,
+    leaderMatchedAmount: 0,
+    leaderUnmatchedRecords: 0,
+    leaderUnmatchedAmount: 0,
+    leaderRefundRecords: 0,
+    leaderRefundAmount: 0,
+    leaderSelfRecords: 0,
+    leaderSelfAmount: 0,
+    dedupeRecords: 0,
+    dedupeAmount: 0,
+    dedupeMatchedRecords: 0,
+    dedupeMatchedAmount: 0,
+    leaderCountedRecords: 0,
+    leaderCountedAmount: 0,
   }
 }
 
@@ -273,7 +312,9 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
   }
   statusPairs.sort((a, b) => platformRank(a.platform) - platformRank(b.platform) || b.sales - a.sales)
 
-  // 达人佣金（商务订单匹配）：仅预估结算订单产生佣金
+  // 商务订单费用：达人佣金（含带货费用 / 预估推广佣金）+ 团长服务费
+  // 归属规则：达人名称或团长机构含「洋奢」→ 自营（不计入外部费用）；
+  // 交叉校验：同一订单外部团长服务费与外部达人佣金金额相等 → 重复，只计达人佣金一次
   const commissionAcc = new Map<string, CommissionAccumulator>()
   const getCommissionAcc = (name: string): CommissionAccumulator => {
     let acc = commissionAcc.get(name)
@@ -284,19 +325,24 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
     return acc
   }
 
-  let leaderFeeRecords = 0
-  let leaderFeeTotal = 0
-  for (const record of dataset.commission.leaderRecords) {
-    leaderFeeRecords += 1
-    leaderFeeTotal += record.amount
-  }
-
+  // 外部达人佣金按订单汇总（用于与团长服务费交叉校验）
+  const externalCommissionByOrder = new Map<string, { amount: number; records: number }>()
   for (const record of dataset.commission.records) {
     const platform = normalizePlatform(record.platform) || '未识别'
     const acc = getCommissionAcc(platform)
+    if (record.selfOperated) {
+      acc.selfRecords += 1
+      acc.selfAmount += record.amount
+      continue
+    }
     acc.records += 1
     acc.amount += record.amount
-    const orderMask = orderSettleIndex.get(`${platform}\u0001${record.orderNo}`) ?? 0
+    const orderKey = `${platform}\u0001${record.orderNo}`
+    const bucket = externalCommissionByOrder.get(orderKey) ?? { amount: 0, records: 0 }
+    bucket.amount += record.amount
+    bucket.records += 1
+    externalCommissionByOrder.set(orderKey, bucket)
+    const orderMask = orderSettleIndex.get(orderKey) ?? 0
     if (!orderMask) {
       acc.unmatchedRecords += 1
       acc.unmatchedAmount += record.amount
@@ -324,6 +370,55 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
     } else {
       acc.refundRecords += 1
       acc.refundAmount += record.amount
+    }
+  }
+
+  // 团长服务费：按订单分组，与同订单外部达人佣金交叉校验去重
+  const leaderGroups = new Map<string, { platform: string; orderNo: string; records: Array<{ amount: number }>; amount: number }>()
+  for (const record of dataset.commission.leaderRecords) {
+    const platform = normalizePlatform(record.platform) || '未识别'
+    const acc = getCommissionAcc(platform)
+    if (record.selfOperated) {
+      acc.leaderSelfRecords += 1
+      acc.leaderSelfAmount += record.amount
+      continue
+    }
+    acc.leaderRecords += 1
+    acc.leaderAmount += record.amount
+    const orderKey = `${platform}\u0001${record.orderNo}`
+    const group = leaderGroups.get(orderKey) ?? { platform, orderNo: record.orderNo, records: [], amount: 0 }
+    group.records.push({ amount: record.amount })
+    group.amount += record.amount
+    leaderGroups.set(orderKey, group)
+  }
+  for (const [orderKey, group] of leaderGroups) {
+    const acc = getCommissionAcc(group.platform)
+    const orderMask = orderSettleIndex.get(orderKey) ?? 0
+    const status = !orderMask ? 'unmatched' : (orderMask & SETTLE_BIT) !== 0 ? 'matched' : 'refund'
+    const commission = externalCommissionByOrder.get(orderKey)
+    const isDuplicate = !!commission && commission.records > 0 && Math.abs(commission.amount - group.amount) <= 0.01
+    for (const record of group.records) {
+      if (status === 'matched') {
+        acc.leaderMatchedRecords += 1
+        acc.leaderMatchedAmount += record.amount
+      } else if (status === 'refund') {
+        acc.leaderRefundRecords += 1
+        acc.leaderRefundAmount += record.amount
+      } else {
+        acc.leaderUnmatchedRecords += 1
+        acc.leaderUnmatchedAmount += record.amount
+      }
+      if (isDuplicate) {
+        acc.dedupeRecords += 1
+        acc.dedupeAmount += record.amount
+        if (status === 'matched') {
+          acc.dedupeMatchedRecords += 1
+          acc.dedupeMatchedAmount += record.amount
+        }
+      } else if (status === 'matched') {
+        acc.leaderCountedRecords += 1
+        acc.leaderCountedAmount += record.amount
+      }
     }
   }
 
@@ -356,6 +451,7 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
     const commissionEntry = commissionAcc.get(name)
     pnl.commission = commissionEntry?.matchedAmount ?? 0
     pnl.commissionRecords = commissionEntry?.matchedRecords ?? 0
+    pnl.leaderFee = commissionEntry?.leaderCountedAmount ?? 0
     pnl.adSpend = adByPlatform[name] ?? 0
     pnl.grossProfit =
       pnl.settledSales -
@@ -366,6 +462,7 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
       pnl.techFee -
       pnl.commercialInsurance -
       pnl.commission -
+      pnl.leaderFee -
       pnl.adSpend
     pnl.grossMargin = safeDivide(pnl.grossProfit, pnl.settledSales)
     pnl.missingCostSkus = entry.missingSkus.size
@@ -374,7 +471,7 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
 
   const platforms = allPlatformNames.map((name) => platformMap.get(name)!.pnl)
 
-  // 达人佣金统计（商务订单口径）
+  // 商务订单费用统计（达人佣金 + 团长服务费 + 交叉校验/自营）
   const commissionPlatformNames = [...new Set([...orderPlatformNames, ...commissionAcc.keys()])].sort(
     (a, b) => platformRank(a) - platformRank(b) || a.localeCompare(b),
   )
@@ -390,6 +487,24 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
       unmatchedAmount: acc.unmatchedAmount,
       refundRecords: acc.refundRecords,
       refundAmount: acc.refundAmount,
+      selfRecords: acc.selfRecords,
+      selfAmount: acc.selfAmount,
+      leaderRecords: acc.leaderRecords,
+      leaderAmount: acc.leaderAmount,
+      leaderMatchedRecords: acc.leaderMatchedRecords,
+      leaderMatchedAmount: acc.leaderMatchedAmount,
+      leaderUnmatchedRecords: acc.leaderUnmatchedRecords,
+      leaderUnmatchedAmount: acc.leaderUnmatchedAmount,
+      leaderRefundRecords: acc.leaderRefundRecords,
+      leaderRefundAmount: acc.leaderRefundAmount,
+      leaderSelfRecords: acc.leaderSelfRecords,
+      leaderSelfAmount: acc.leaderSelfAmount,
+      dedupeRecords: acc.dedupeRecords,
+      dedupeAmount: acc.dedupeAmount,
+      dedupeMatchedRecords: acc.dedupeMatchedRecords,
+      dedupeMatchedAmount: acc.dedupeMatchedAmount,
+      leaderCountedRecords: acc.leaderCountedRecords,
+      leaderCountedAmount: acc.leaderCountedAmount,
     }
   })
   const sumBy = (pick: (item: CommissionAccumulator) => number) =>
@@ -402,6 +517,24 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
   const skuMismatchAmount = sumBy((acc) => acc.skuMismatchAmount)
   const totalCommissionRecords = sumBy((acc) => acc.records)
   const matchedCommissionRecords = sumBy((acc) => acc.matchedRecords)
+  const selfOperatedRecords = sumBy((acc) => acc.selfRecords)
+  const selfOperatedAmount = sumBy((acc) => acc.selfAmount)
+  const leaderFeeRecords = sumBy((acc) => acc.leaderRecords)
+  const leaderFeeTotal = sumBy((acc) => acc.leaderAmount)
+  const leaderFeeMatchedRecords = sumBy((acc) => acc.leaderMatchedRecords)
+  const leaderFeeMatchedAmount = sumBy((acc) => acc.leaderMatchedAmount)
+  const leaderFeeUnmatchedRecords = sumBy((acc) => acc.leaderUnmatchedRecords)
+  const leaderFeeUnmatchedAmount = sumBy((acc) => acc.leaderUnmatchedAmount)
+  const leaderFeeRefundRecords = sumBy((acc) => acc.leaderRefundRecords)
+  const leaderFeeRefundAmount = sumBy((acc) => acc.leaderRefundAmount)
+  const leaderFeeSelfRecords = sumBy((acc) => acc.leaderSelfRecords)
+  const leaderFeeSelfAmount = sumBy((acc) => acc.leaderSelfAmount)
+  const dedupeRecords = sumBy((acc) => acc.dedupeRecords)
+  const dedupeAmount = sumBy((acc) => acc.dedupeAmount)
+  const dedupeMatchedRecords = sumBy((acc) => acc.dedupeMatchedRecords)
+  const dedupeMatchedAmount = sumBy((acc) => acc.dedupeMatchedAmount)
+  const leaderFeeCountedRecords = sumBy((acc) => acc.leaderCountedRecords)
+  const leaderFeeCountedAmount = sumBy((acc) => acc.leaderCountedAmount)
   const missingCommissionPlatforms = orderPlatformNames.filter((name) => !commissionAcc.has(name))
   if (unmatchedRecords > 0) {
     commissionWarnings.push(
@@ -421,25 +554,58 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
       `以下平台有订单但未提供商务佣金数据，达人佣金按 0 计：${missingCommissionPlatforms.join('、')}`,
     )
   }
-  if (leaderFeeRecords) {
-    commissionWarnings.push(`商务数据中 ${leaderFeeRecords} 条团长服务费已忽略（本期仅统计达人佣金）`)
+  if (leaderFeeRecords > 0 && leaderFeeMatchedRecords === 0 && includedOrders > 0) {
+    commissionWarnings.push('团长服务费记录全部未能匹配到本期订单，请确认 excel/商务订单 是否已更新为当期（本月）数据')
   }
-  if (!dataset.commission.records.length) {
-    commissionWarnings.push('未读取到任何达人佣金记录，全部平台达人佣金按 0 计')
+  if (dedupeRecords > 0) {
+    commissionWarnings.push(
+      `团长服务费与达人佣金重复 ${dedupeRecords} 条（金额 ${dedupeAmount.toFixed(2)}），已按「只计达人佣金一次」去重${
+        dedupeMatchedAmount > 0 ? `（本期结算订单冲减 ${dedupeMatchedAmount.toFixed(2)}）` : ''
+      }`,
+    )
+  }
+  if (selfOperatedRecords > 0) {
+    commissionWarnings.push(
+      `达人佣金中 ${selfOperatedRecords} 条（金额 ${selfOperatedAmount.toFixed(2)}）达人名称含「洋奢」，按自营处理，不计入毛利`,
+    )
+  }
+  if (leaderFeeSelfRecords > 0) {
+    commissionWarnings.push(
+      `团长服务费中 ${leaderFeeSelfRecords} 条（金额 ${leaderFeeSelfAmount.toFixed(2)}）团长机构含「洋奢」，按自营处理，不计入毛利`,
+    )
+  }
+  if (!dataset.commission.records.length && !dataset.commission.leaderRecords.length) {
+    commissionWarnings.push('未读取到任何达人佣金/团长服务费记录，商务订单相关费用按 0 计')
   }
 
   const commissionStats: CommissionStats = {
-    totalRecords: sumBy((acc) => acc.records),
+    totalRecords: totalCommissionRecords,
     totalAmount: sumBy((acc) => acc.amount),
-    matchedRecords: sumBy((acc) => acc.matchedRecords),
+    matchedRecords: matchedCommissionRecords,
     matchedAmount: sumBy((acc) => acc.matchedAmount),
     unmatchedRecords,
     unmatchedAmount,
     refundRecords: sumBy((acc) => acc.refundRecords),
     refundAmount: sumBy((acc) => acc.refundAmount),
     byPlatform: commissionByPlatform,
+    selfOperatedRecords,
+    selfOperatedAmount,
     leaderFeeRecords,
     leaderFeeTotal,
+    leaderFeeMatchedRecords,
+    leaderFeeMatchedAmount,
+    leaderFeeUnmatchedRecords,
+    leaderFeeUnmatchedAmount,
+    leaderFeeRefundRecords,
+    leaderFeeRefundAmount,
+    leaderFeeSelfRecords,
+    leaderFeeSelfAmount,
+    dedupeRecords,
+    dedupeAmount,
+    dedupeMatchedRecords,
+    dedupeMatchedAmount,
+    leaderFeeCountedRecords,
+    leaderFeeCountedAmount,
     files: dataset.files.filter((file) => file.kind === 'commission'),
     warnings: commissionWarnings,
   }
@@ -485,6 +651,7 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
     totals.commercialInsurance += pnl.commercialInsurance
     totals.commission += pnl.commission
     totals.commissionRecords += pnl.commissionRecords
+    totals.leaderFee += pnl.leaderFee
     totals.adSpend += pnl.adSpend
     totals.missingCostQty += pnl.missingCostQty
     totals.missingCostSkus += pnl.missingCostSkus
@@ -498,6 +665,7 @@ export function computeSummary(dataset: Dataset, config: Config): Summary {
     totals.techFee -
     totals.commercialInsurance -
     totals.commission -
+    totals.leaderFee -
     totals.adSpend
   totals.grossMargin = safeDivide(totals.grossProfit, totals.settledSales)
   totals.costCoverage = safeDivide(

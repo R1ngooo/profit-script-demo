@@ -41,18 +41,27 @@ for (const pnl of summary.platforms) {
 console.log(
   `合计 结算额 ${format(summary.totals.settledSales)} | 成本 ${format(summary.totals.productCost)} | 达人佣金 ${format(
     summary.totals.commission,
-  )} | 广告费 ${format(summary.totals.adSpend)} | 毛利 ${format(summary.totals.grossProfit)}`,
+  )} | 团长服务费 ${format(summary.totals.leaderFee)} | 广告费 ${format(summary.totals.adSpend)} | 毛利 ${format(
+    summary.totals.grossProfit,
+  )}`,
 )
 console.log(`状态组合：${summary.statusPairs.length}；缺失成本 SKU：${summary.missingCosts.length}`)
 console.log(
-  `达人佣金：记录 ${summary.commission.totalRecords} 条 / 总额 ${format(summary.commission.totalAmount)}，计入毛利 ${format(
-    summary.commission.matchedAmount,
-  )}（${summary.commission.matchedRecords} 条）`,
+  `达人佣金（外部）：记录 ${summary.commission.totalRecords} 条 / 总额 ${format(
+    summary.commission.totalAmount,
+  )}，计入毛利 ${format(summary.commission.matchedAmount)}（${summary.commission.matchedRecords} 条）`,
 )
 console.log(
   `佣金匹配：退款不计 ${format(summary.commission.refundAmount)}；未匹配 ${format(
     summary.commission.unmatchedAmount,
-  )}；团长服务费忽略 ${summary.commission.leaderFeeRecords} 条 / ${format(summary.commission.leaderFeeTotal)}`,
+  )}；重复去重 ${summary.commission.dedupeRecords} 条 / ${format(
+    summary.commission.dedupeAmount,
+  )}；自营 ${summary.commission.selfOperatedRecords + summary.commission.leaderFeeSelfRecords} 条`,
+)
+console.log(
+  `团长服务费（外部）：记录 ${summary.commission.leaderFeeRecords} 条 / 总额 ${format(
+    summary.commission.leaderFeeTotal,
+  )}，计入毛利 ${format(summary.commission.leaderFeeCountedAmount)}（${summary.commission.leaderFeeCountedRecords} 条）`,
 )
 for (const warning of summary.warnings) console.log(`! ${warning}`)
 
@@ -83,6 +92,17 @@ expect(
   1,
   0,
 )
+expect(
+  '团长服务费非当期提示',
+  summary.warnings.some((warning) => warning.includes('团长服务费记录全部未能匹配')) ? 1 : 0,
+  1,
+  0,
+)
+expect('达人佣金自营条数', summary.commission.selfOperatedRecords, 0, 0)
+expect('团长服务费自营条数', summary.commission.leaderFeeSelfRecords, 0, 0)
+expect('重复去重条数', summary.commission.dedupeRecords, 2466, 0)
+expect('重复去重金额', summary.commission.dedupeAmount, 30009.9, 0.05)
+expect('重复已结算冲减', summary.commission.dedupeMatchedAmount, 0, 0.05)
 
 const PLATFORM_EXPECTATIONS: Array<{
   platform: string
@@ -92,15 +112,16 @@ const PLATFORM_EXPECTATIONS: Array<{
   cost: number
   ad: number
   commission: number
+  leaderFee: number
   gross: number
 }> = [
-  { platform: '快手', settled: 1816358.3, refund: 710166.3, qty: 25642, cost: 557349.25, ad: 944602.78, commission: 0, gross: 314406.27 },
-  { platform: '视频号', settled: 1800710.47, refund: 490554.79, qty: 28421, cost: 498002.97, ad: 885741.43, commission: 0, gross: 416966.07 },
-  { platform: '抖音', settled: 16050381.12, refund: 8236571.35, qty: 293811, cost: 5320155.21, ad: 6880095.36, commission: 0, gross: 3850130.55 },
-  { platform: '天猫', settled: 4515614.09, refund: 96666.28, qty: 73325, cost: 1294556.27, ad: 2685384.4, commission: 0, gross: 535673.42 },
-  { platform: '拼多多', settled: 2545890.07, refund: 1339121.98, qty: 43507, cost: 838945.84, ad: 994937.76, commission: 0, gross: 712006.47 },
-  { platform: '京东', settled: 327403.6, refund: 50079.1, qty: 4689, cost: 91775.67, ad: 163533.27, commission: 0, gross: 72094.66 },
-  { platform: '小红书', settled: 27174, refund: 7909.9, qty: 475, cost: 8663.04, ad: 9371.23, commission: 0, gross: 9139.73 },
+  { platform: '快手', settled: 1816358.3, refund: 710166.3, qty: 25642, cost: 557349.25, ad: 944602.78, commission: 0, leaderFee: 0, gross: 314406.27 },
+  { platform: '视频号', settled: 1800710.47, refund: 490554.79, qty: 28421, cost: 498002.97, ad: 885741.43, commission: 0, leaderFee: 0, gross: 416966.07 },
+  { platform: '抖音', settled: 16050381.12, refund: 8236571.35, qty: 293811, cost: 5320155.21, ad: 6880095.36, commission: 0, leaderFee: 0, gross: 3850130.55 },
+  { platform: '天猫', settled: 4515614.09, refund: 96666.28, qty: 73325, cost: 1294556.27, ad: 2685384.4, commission: 0, leaderFee: 0, gross: 535673.42 },
+  { platform: '拼多多', settled: 2545890.07, refund: 1339121.98, qty: 43507, cost: 838945.84, ad: 994937.76, commission: 0, leaderFee: 0, gross: 712006.47 },
+  { platform: '京东', settled: 327403.6, refund: 50079.1, qty: 4689, cost: 91775.67, ad: 163533.27, commission: 0, leaderFee: 0, gross: 72094.66 },
+  { platform: '小红书', settled: 27174, refund: 7909.9, qty: 475, cost: 8663.04, ad: 9371.23, commission: 0, leaderFee: 0, gross: 9139.73 },
 ]
 
 for (const item of PLATFORM_EXPECTATIONS) {
@@ -116,12 +137,14 @@ for (const item of PLATFORM_EXPECTATIONS) {
   expect(`${item.platform} 产品成本`, pnl.productCost, item.cost, 0.05)
   expect(`${item.platform} 广告费`, pnl.adSpend, item.ad)
   expect(`${item.platform} 达人佣金`, pnl.commission, item.commission, 0.05)
+  expect(`${item.platform} 团长服务费`, pnl.leaderFee, item.leaderFee, 0.05)
   expect(`${item.platform} 粗算毛利`, pnl.grossProfit, item.gross, 0.1)
 }
 
 expect('合计预估结算金额', summary.totals.settledSales, 27083531.65)
 expect('合计产品成本', summary.totals.productCost, 8609448.25, 0.1)
 expect('合计达人佣金', summary.totals.commission, 0, 0.05)
+expect('合计团长服务费', summary.totals.leaderFee, 0, 0.05)
 expect('合计广告费', summary.totals.adSpend, 12563666.23, 0.05)
 expect('合计毛利', summary.totals.grossProfit, 5910417.17, 0.1)
 expect('佣金记录数', summary.commission.totalRecords, 55395, 0)
@@ -130,6 +153,12 @@ expect('佣金计入毛利', summary.commission.matchedAmount, 0, 0.05)
 expect('佣金退款不计', summary.commission.refundAmount, 0, 0.05)
 expect('佣金未匹配金额', summary.commission.unmatchedAmount, 1252306.77, 0.05)
 expect('团长服务费记录', summary.commission.leaderFeeRecords, 12587, 0)
+expect('团长服务费总额', summary.commission.leaderFeeTotal, 219098.6, 0.05)
+expect('团长服务费计入毛利', summary.commission.leaderFeeCountedAmount, 0, 0.05)
+expect('团长服务费未匹配金额', summary.commission.leaderFeeUnmatchedAmount, 219098.6, 0.05)
+expect('团长服务费自营金额', summary.commission.leaderFeeSelfAmount, 0, 0.05)
+expect('达人佣金自营金额', summary.commission.selfOperatedAmount, 0, 0.05)
+expect('抖音团长服务费记录数', summary.commission.byPlatform.find((stat) => stat.platform === '抖音')?.leaderRecords ?? 0, 12587, 0)
 expect(
   '缺失成本件数',
   Math.round(summary.missingCosts.reduce((sum, item) => sum + item.settledQty, 0)),

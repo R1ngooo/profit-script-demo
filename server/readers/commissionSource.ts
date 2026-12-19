@@ -5,6 +5,7 @@ import { loadSharedStrings } from './sharedStrings'
 import { streamSheetRows, type SheetRow } from './sheetStream'
 import { normalizePlatform, parseMoney, platformFromFileName, toText } from '../util/numbers'
 import { isIgnoredSourceName } from '../util/sourceFilter'
+import { SELF_OPERATED_KEYWORD } from '../../shared/types'
 
 export type CommissionMode = 'line' | 'order'
 
@@ -16,6 +17,14 @@ export interface CommissionRecord {
   sku: string
   amount: number
   mode: CommissionMode
+  /** 费用类型：精选联盟「佣金类型」/ 视频号「带货费用类型」/ 快手为空 */
+  feeType: string
+  /** 达人名称（主要名称字段，用于自营判定与展示） */
+  name: string
+  /** 达人名称含「洋奢」→ 自营，不计入外部达人/团长费用 */
+  selfOperated: boolean
+  /** 实际佣金/实际费用（仅作参考，不参与毛利） */
+  actualAmount: number
   sourceFile: string
   sheet: string
 }
@@ -23,7 +32,16 @@ export interface CommissionRecord {
 export interface LeaderFeeRecord {
   platform: string
   orderNo: string
+  /** 预估服务费收入（计入毛利口径） */
   amount: number
+  /** 实际服务费收入（仅作参考，不参与毛利） */
+  actualAmount: number
+  /** 团长机构（出单机构 / 团长昵称） */
+  name: string
+  /** 团长机构名称含「洋奢」→ 自营，不计入外部费用 */
+  selfOperated: boolean
+  /** 计划类型（如「团长招商计划」） */
+  feeType: string
   sourceFile: string
   sheet: string
 }
@@ -131,16 +149,24 @@ interface SheetPlan {
   amountCol: string
   altAmountCol: string
   skuCol: string
+  /** 达人名称 / 团长机构列（用于自营判定与展示） */
+  nameCols: string[]
+  /** 费用类型列（佣金类型 / 带货费用类型 / 计划类型） */
+  typeCol: string
+  /** 实际金额列（仅参考） */
+  actualAmountCol: string
 }
 
 function planSheet(header: Map<string, string>, platform: string): SheetPlan | null {
   const orderIdCol = findColumn(header, ['订单id', '订单ID'])
   const estimateCommissionCol = findColumn(header, ['预估佣金支出'])
   const actualCommissionCol = findColumn(header, ['实际佣金支出'])
-  const leaderFeeCol = findColumn(header, ['预估服务费收入', '实际服务费收入'])
+  const estimateLeaderCol = findColumn(header, ['预估服务费收入'])
+  const actualLeaderCol = findColumn(header, ['实际服务费收入'])
   const orderNoCol = findColumn(header, ['订单号', '子订单编号', '主订单编号'])
   const ksCommissionCol = findColumn(header, ['预估推广佣金'])
   const vsCommissionCol = findColumn(header, ['带货费用'])
+  const pickCols = (names: string[]) => names.map((name) => findColumn(header, [name])).filter(Boolean)
 
   if (orderIdCol && (estimateCommissionCol || actualCommissionCol)) {
     return {
@@ -150,16 +176,22 @@ function planSheet(header: Map<string, string>, platform: string): SheetPlan | n
       amountCol: estimateCommissionCol || actualCommissionCol,
       altAmountCol: actualCommissionCol && estimateCommissionCol ? actualCommissionCol : '',
       skuCol: '',
+      nameCols: pickCols(['作者账号', '抖音/火山号']),
+      typeCol: findColumn(header, ['佣金类型']),
+      actualAmountCol: estimateCommissionCol && actualCommissionCol ? actualCommissionCol : '',
     }
   }
-  if (orderIdCol && leaderFeeCol) {
+  if (orderIdCol && (estimateLeaderCol || actualLeaderCol)) {
     return {
       kind: 'leader-fee',
       platform,
       orderCol: orderIdCol,
-      amountCol: leaderFeeCol,
+      amountCol: estimateLeaderCol || actualLeaderCol,
       altAmountCol: '',
       skuCol: '',
+      nameCols: pickCols(['出单机构']),
+      typeCol: findColumn(header, ['计划类型']),
+      actualAmountCol: estimateLeaderCol && actualLeaderCol ? actualLeaderCol : '',
     }
   }
   if (orderNoCol && ksCommissionCol) {
@@ -170,6 +202,9 @@ function planSheet(header: Map<string, string>, platform: string): SheetPlan | n
       amountCol: ksCommissionCol,
       altAmountCol: '',
       skuCol: findColumn(header, ['SKU编码', '商家SKU编码', '商家编码']),
+      nameCols: pickCols(['CPS达人昵称', '团长昵称', '授权推广者昵称']),
+      typeCol: '',
+      actualAmountCol: '',
     }
   }
   if (orderNoCol && vsCommissionCol) {
@@ -180,9 +215,24 @@ function planSheet(header: Map<string, string>, platform: string): SheetPlan | n
       amountCol: vsCommissionCol,
       altAmountCol: '',
       skuCol: findColumn(header, ['SKU编码(自定义)', 'SKU编码', '商品编码(自定义)']),
+      nameCols: pickCols(['带货账号昵称']),
+      typeCol: findColumn(header, ['带货费用类型']),
+      actualAmountCol: '',
     }
   }
-  if (orderNoCol) return { kind: 'order-detail', platform, orderCol: orderNoCol, amountCol: '', altAmountCol: '', skuCol: '' }
+  if (orderNoCol) {
+    return {
+      kind: 'order-detail',
+      platform,
+      orderCol: orderNoCol,
+      amountCol: '',
+      altAmountCol: '',
+      skuCol: '',
+      nameCols: [],
+      typeCol: '',
+      actualAmountCol: '',
+    }
+  }
   return null
 }
 
@@ -242,12 +292,21 @@ export async function readCommissionFile(filePath: string, baseDir?: string): Pr
           if (!orderNo) return
           let amount = parseMoney(cell(plan.amountCol))
           if (amount === 0 && plan.altAmountCol) amount = parseMoney(cell(plan.altAmountCol))
+          const names = plan.nameCols.map((letter) => toText(cell(letter))).filter(Boolean)
+          const name = names[0] ?? ''
+          const selfOperated = names.some((value) => value.includes(SELF_OPERATED_KEYWORD))
+          const feeType = plan.typeCol ? toText(cell(plan.typeCol)) : ''
+          const actualAmount = plan.actualAmountCol ? parseMoney(cell(plan.actualAmountCol)) : 0
           result.rows += 1
           if (plan.kind === 'leader-fee') {
             result.leaderRecords.push({
               platform,
               orderNo,
               amount,
+              actualAmount,
+              name,
+              selfOperated,
+              feeType,
               sourceFile,
               sheet: sheet.name,
             })
@@ -261,6 +320,10 @@ export async function readCommissionFile(filePath: string, baseDir?: string): Pr
             sku,
             amount,
             mode: plan.kind === 'commission-order' ? 'order' : 'line',
+            feeType,
+            name,
+            selfOperated,
+            actualAmount,
             sourceFile,
             sheet: sheet.name,
           })

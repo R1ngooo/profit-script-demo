@@ -28,6 +28,7 @@ function pnl(patch: Partial<PlatformPnl> = {}): PlatformPnl {
     techFee: 0,
     commercialInsurance: 0,
     commission: 0,
+    leaderFee: 0,
     adSpend: 0,
     grossProfit: 0,
     grossMargin: null,

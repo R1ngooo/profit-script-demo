@@ -75,13 +75,15 @@ export interface PlatformPnl {
   techFee: number
   commercialInsurance: number
   commission: number
+  /** 团长服务费计入毛利（外部且已去重、已按结算订单匹配） */
+  leaderFee: number
   adSpend: number
   grossProfit: number
   grossMargin: number | null
   missingCostQty: number
   missingCostSkus: number
   costCoverage: number | null
-  /** 该平台匹配到的商务达人人佣金记录数（结算口径） */
+  /** 该平台匹配到的商务达人佣金记录数（结算口径） */
   commissionRecords: number
 }
 
@@ -95,9 +97,34 @@ export interface CommissionPlatformStat {
   unmatchedAmount: number
   refundRecords: number
   refundAmount: number
+  /** 达人佣金中自营（达人名称含「洋奢」，不计入外部费用） */
+  selfRecords: number
+  selfAmount: number
+  /** 团长服务费（外部，未去重/未匹配前） */
+  leaderRecords: number
+  leaderAmount: number
+  leaderMatchedRecords: number
+  leaderMatchedAmount: number
+  leaderUnmatchedRecords: number
+  leaderUnmatchedAmount: number
+  leaderRefundRecords: number
+  leaderRefundAmount: number
+  /** 团长服务费中自营（团长机构含「洋奢」，不计入） */
+  leaderSelfRecords: number
+  leaderSelfAmount: number
+  /** 团长服务费与达人佣金金额相等被判定重复（业务口径全量） */
+  dedupeRecords: number
+  dedupeAmount: number
+  /** 重复记录中已匹配结算订单的部分（用于从计入毛利中冲减） */
+  dedupeMatchedRecords: number
+  dedupeMatchedAmount: number
+  /** 团长服务费计入毛利（匹配结算 − 重复） */
+  leaderCountedRecords: number
+  leaderCountedAmount: number
 }
 
 export interface CommissionStats {
+  /** 达人佣金（外部，不含自营） */
   totalRecords: number
   totalAmount: number
   matchedRecords: number
@@ -107,9 +134,30 @@ export interface CommissionStats {
   refundRecords: number
   refundAmount: number
   byPlatform: CommissionPlatformStat[]
-  /** 团长服务费（商务数据中顺带记录，当前不计入达人佣金） */
+  /** 达人佣金中自营（达人名称含「洋奢」，不计入毛利） */
+  selfOperatedRecords: number
+  selfOperatedAmount: number
+  /** 团长服务费（外部，未去重/未匹配前） */
   leaderFeeRecords: number
   leaderFeeTotal: number
+  leaderFeeMatchedRecords: number
+  leaderFeeMatchedAmount: number
+  leaderFeeUnmatchedRecords: number
+  leaderFeeUnmatchedAmount: number
+  leaderFeeRefundRecords: number
+  leaderFeeRefundAmount: number
+  /** 团长服务费中自营（不计入毛利） */
+  leaderFeeSelfRecords: number
+  leaderFeeSelfAmount: number
+  /** 团长服务费与达人佣金重复（业务口径全量，仅外部费用参与校验） */
+  dedupeRecords: number
+  dedupeAmount: number
+  /** 重复记录中已匹配结算订单的部分 */
+  dedupeMatchedRecords: number
+  dedupeMatchedAmount: number
+  /** 团长服务费计入毛利（匹配结算 − 重复） */
+  leaderFeeCountedRecords: number
+  leaderFeeCountedAmount: number
   files: FileStat[]
   warnings: string[]
 }
@@ -278,6 +326,7 @@ export function buildWaterfall(pnl: PlatformPnl): PnlLine[] {
     { key: 'techFee', label: '平台技术服务费', kind: 'cost', value: pnl.techFee },
     { key: 'commercialInsurance', label: '商业保险费', kind: 'cost', value: pnl.commercialInsurance },
     { key: 'commission', label: '达人佣金', kind: 'cost', value: pnl.commission },
+    { key: 'leaderFee', label: '团长服务费', kind: 'cost', value: pnl.leaderFee },
     { key: 'adSpend', label: '广告费', kind: 'cost', value: pnl.adSpend },
     { key: 'grossProfit', label: '粗算毛利', kind: 'total', value: pnl.grossProfit },
   ]
@@ -288,6 +337,9 @@ export const PRODUCT_COST_RATIO_BENCHMARK = 0.3
 
 /** 缺失成本建议价：客单价（销售金额 ÷ 结算数量）× 33% */
 export const MISSING_COST_SUGGESTION_RATE = 0.33
+
+/** 达人名称 / 团长机构名称包含该关键字时视为自营，不计入外部达人/团长费用 */
+export const SELF_OPERATED_KEYWORD = '洋奢'
 
 /** 产品成本费比 = 产品成本 / 预估结算金额 */
 export function productCostRatio(pnl: Pick<PlatformPnl, 'productCost' | 'settledSales'>): number | null {
@@ -336,6 +388,7 @@ export const PNL_TABLE_FIELDS: PnlFieldDef[] = [
   { key: 'techFee', label: '技术服务费', kind: 'money' },
   { key: 'commercialInsurance', label: '商业保险费', kind: 'money' },
   { key: 'commission', label: '达人佣金', kind: 'money' },
+  { key: 'leaderFee', label: '团长服务费', kind: 'money' },
   { key: 'adSpend', label: '广告费', kind: 'money', tone: 'cost' },
 ]
 

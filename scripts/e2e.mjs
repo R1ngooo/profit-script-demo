@@ -87,6 +87,7 @@ const DEFAULT_FIELD_ORDER = [
   'techFee',
   'commercialInsurance',
   'commission',
+  'leaderFee',
   'adSpend',
 ]
 
@@ -191,6 +192,33 @@ try {
   } else {
     fail('达人佣金无匹配/未匹配统计')
   }
+  if ((commissionStats.leaderFeeRecords ?? 0) > 0) {
+    pass(
+      `团长服务费已统计：${commissionStats.leaderFeeRecords} 条 / ¥${(commissionStats.leaderFeeTotal ?? 0).toFixed(2)}；计入毛利 ¥${(
+        commissionStats.leaderFeeCountedAmount ?? 0
+      ).toFixed(2)}`,
+    )
+  } else {
+    fail('未统计到团长服务费记录')
+  }
+  if ((commissionStats.dedupeRecords ?? 0) > 0) {
+    pass(
+      `团长服务费与达人佣金交叉校验：重复 ${commissionStats.dedupeRecords} 条 / ¥${(commissionStats.dedupeAmount ?? 0).toFixed(2)} 已去重`,
+    )
+  } else {
+    fail('未检测到团长服务费与达人佣金的重复记录')
+  }
+  if (
+    typeof commissionStats.selfOperatedRecords === 'number' &&
+    typeof commissionStats.leaderFeeSelfRecords === 'number' &&
+    typeof commissionStats.dedupeMatchedAmount === 'number'
+  ) {
+    pass(
+      `自营/重复冲减字段就绪：自营达人 ${commissionStats.selfOperatedRecords} 条、自营团长 ${commissionStats.leaderFeeSelfRecords} 条`,
+    )
+  } else {
+    fail('缺少自营/重复冲减统计字段')
+  }
   if ((summaryApi?.totals?.adSpend ?? 0) > 0 && (summaryApi?.adSpendByPlatform?.length ?? 0) > 0) {
     pass(`广告费已解析：合计 ¥${summaryApi.totals.adSpend.toFixed(2)}，覆盖 ${summaryApi.adSpendByPlatform.length} 个平台`)
   } else {
@@ -201,9 +229,17 @@ try {
   } else {
     fail('仍有广告平台缺少订单源')
   }
-  const commissionCard = page.locator('.subcard', { hasText: '商务订单 · 达人佣金' })
-  if (await commissionCard.count()) pass('面板 Ⅲ 达人佣金卡片渲染')
-  else fail('缺少达人佣金卡片')
+  const commissionCard = page.locator('.subcard', { hasText: '商务订单 · 达人 / 团长费用' })
+  if (await commissionCard.count()) pass('面板 Ⅲ 达人/团长费用卡片渲染')
+  else fail('缺少达人/团长费用卡片')
+  if (await commissionCard.count()) {
+    const cardText = await commissionCard.first().innerText()
+    if (cardText.includes('团长服务费') && cardText.includes('洋奢') && cardText.includes('重复')) {
+      pass('商务订单卡片展示团长服务费、自营与重复校验说明')
+    } else {
+      fail(`商务订单卡片文案不完整：${cardText.slice(0, 120).replace(/\n/g, ' | ')}`)
+    }
+  }
 
   // ---- ① 毛利板块新增比率字段 ----
   const headerFields = await page

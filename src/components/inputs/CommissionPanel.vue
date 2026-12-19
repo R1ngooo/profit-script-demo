@@ -14,37 +14,71 @@ const matchRate = computed(() => {
   if (!stats || !stats.totalAmount) return null
   return stats.matchedAmount / stats.totalAmount
 })
+
+const countedAmount = computed(() => {
+  const stats = commission.value
+  if (!stats) return 0
+  return stats.matchedAmount + stats.leaderFeeCountedAmount
+})
+
+const selfTotalRecords = computed(() => {
+  const stats = commission.value
+  if (!stats) return 0
+  return stats.selfOperatedRecords + stats.leaderFeeSelfRecords
+})
+
+const selfTotalAmount = computed(() => {
+  const stats = commission.value
+  if (!stats) return 0
+  return stats.selfOperatedAmount + stats.leaderFeeSelfAmount
+})
 </script>
 
 <template>
   <div class="subcard commission">
     <div class="subcard__head">
-      <h3>商务订单 · 达人佣金</h3>
-      <span class="badge badge--brand">{{ fmtInt(commission?.totalRecords ?? 0) }} 条记录</span>
-      <span class="badge">{{ files.length }} 个文件</span>
-      <span v-if="commission?.leaderFeeRecords" class="badge badge--warning">
-        团长服务费 {{ commission.leaderFeeRecords }} 条已忽略
+      <h3>商务订单 · 达人 / 团长费用</h3>
+      <span class="badge badge--brand">达人佣金 {{ fmtInt(commission?.totalRecords ?? 0) }} 条</span>
+      <span class="badge">团长服务费 {{ fmtInt(commission?.leaderFeeRecords ?? 0) }} 条</span>
+      <span v-if="commission?.dedupeRecords" class="badge badge--warning">
+        重复去重 {{ fmtInt(commission.dedupeRecords) }} 条
       </span>
+      <span v-if="selfTotalRecords" class="badge">自营不计 {{ fmtInt(selfTotalRecords) }} 条</span>
+      <span class="badge">{{ files.length }} 个文件</span>
     </div>
     <p class="subcard__desc">
-      自动读取 excel/商务订单 下按平台命名的文件，按「订单号（快手/视频号行级 + SKU，抖音订单级）」匹配订单；<strong>只有预估结算的订单才会产生达人佣金</strong>，退款订单不计，无需手工填写。
+      自动读取 excel/商务订单：达人佣金（抖音精选联盟·达人订单、视频号·带货费用、快手·预估推广佣金）与团长服务费（抖音精选联盟·团长订单·预估服务费收入），按订单号匹配，<strong>只有预估结算的订单才会产生费用</strong>，退款订单不计。归属规则：<strong>达人名称或团长机构明确含「洋奢」→ 视为自营，不计入外部费用</strong>；跨表校验：<strong>同一订单团长服务费与达人佣金金额相等 → 判定重复，只计达人佣金一次</strong>；金额不等则视为两笔独立外部费用。详见 docs/费用规范.md。
     </p>
 
     <div class="commission-summary">
       <div class="commission-cell">
-        <span>佣金总额（预估）</span>
+        <span>达人佣金（外部·预估）</span>
         <strong class="num">{{ fmtMoney(commission?.totalAmount ?? 0) }}</strong>
       </div>
       <div class="commission-cell">
-        <span>计入毛利（仅结算订单）</span>
-        <strong class="num money--pos">{{ fmtMoney(commission?.matchedAmount ?? 0) }}</strong>
+        <span>团长服务费（外部·预估）</span>
+        <strong class="num">{{ fmtMoney(commission?.leaderFeeTotal ?? 0) }}</strong>
       </div>
       <div class="commission-cell">
-        <span>退款订单不计</span>
-        <strong class="num muted">{{ fmtMoney(commission?.refundAmount ?? 0) }}</strong>
+        <span>计入毛利（仅结算订单·净额）</span>
+        <strong class="num money--pos">{{ fmtMoney(countedAmount) }}</strong>
       </div>
       <div class="commission-cell">
-        <span>未匹配 / 佣金匹配率</span>
+        <span>重复校验·已去重</span>
+        <strong class="num">
+          {{ fmtInt(commission?.dedupeRecords ?? 0) }} 条
+          <em class="muted">（{{ fmtMoney(commission?.dedupeAmount ?? 0) }}）</em>
+        </strong>
+      </div>
+      <div class="commission-cell">
+        <span>自营（不扣毛利）</span>
+        <strong class="num muted">
+          {{ fmtInt(selfTotalRecords) }} 条
+          <em class="muted">（{{ fmtMoney(selfTotalAmount) }}）</em>
+        </strong>
+      </div>
+      <div class="commission-cell">
+        <span>达人佣金未匹配 / 匹配率</span>
         <strong class="num">
           {{ fmtInt(commission?.unmatchedRecords ?? 0) }} 条
           <em class="muted">（{{ fmtPct(matchRate) }}）</em>
@@ -57,12 +91,15 @@ const matchRate = computed(() => {
         <thead>
           <tr>
             <th>平台</th>
-            <th>佣金记录</th>
-            <th>佣金总额</th>
-            <th>计入毛利</th>
-            <th>退款不计</th>
-            <th>未匹配</th>
-            <th>计入条数</th>
+            <th>达人佣金记录</th>
+            <th>达人佣金总额</th>
+            <th>达人佣金计入</th>
+            <th>团长服务费记录</th>
+            <th>团长服务费总额</th>
+            <th>团长服务费计入</th>
+            <th>重复去重</th>
+            <th>自营（不扣）</th>
+            <th>未匹配（达人 / 团长）</th>
           </tr>
         </thead>
         <tbody>
@@ -71,12 +108,25 @@ const matchRate = computed(() => {
             <td>{{ fmtInt(row.records) }}</td>
             <td>{{ fmtMoney(row.amount) }}</td>
             <td class="money--pos">{{ fmtMoney(row.matchedAmount) }}</td>
-            <td class="muted">{{ fmtMoney(row.refundAmount) }}</td>
-            <td :class="{ 'money--neg': row.unmatchedRecords }">{{ fmtInt(row.unmatchedRecords) }}</td>
-            <td>{{ fmtInt(row.matchedRecords) }}</td>
+            <td>{{ fmtInt(row.leaderRecords) }}</td>
+            <td>{{ fmtMoney(row.leaderAmount) }}</td>
+            <td class="money--pos">{{ fmtMoney(row.leaderCountedAmount) }}</td>
+            <td :class="{ 'money--neg': row.dedupeRecords }">
+              {{ fmtInt(row.dedupeRecords) }} 条
+              <em v-if="row.dedupeRecords" class="muted">（{{ fmtMoney(row.dedupeAmount) }}）</em>
+            </td>
+            <td class="muted">
+              {{ fmtInt(row.selfRecords + row.leaderSelfRecords) }} 条
+              <em v-if="row.selfRecords + row.leaderSelfRecords" class="muted">
+                （{{ fmtMoney(row.selfAmount + row.leaderSelfAmount) }}）
+              </em>
+            </td>
+            <td :class="{ 'money--neg': row.unmatchedRecords + row.leaderUnmatchedRecords }">
+              {{ fmtInt(row.unmatchedRecords) }} / {{ fmtInt(row.leaderUnmatchedRecords) }}
+            </td>
           </tr>
           <tr v-if="!rows.length">
-            <td colspan="7" class="muted">未读取到商务订单佣金数据</td>
+            <td colspan="10" class="muted">未读取到商务订单费用数据</td>
           </tr>
         </tbody>
       </table>
@@ -127,7 +177,7 @@ const matchRate = computed(() => {
 }
 
 .commission-table {
-  max-height: 300px;
+  max-height: 320px;
 }
 
 .commission-warnings {

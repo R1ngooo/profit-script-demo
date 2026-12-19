@@ -3,6 +3,37 @@ import type { Config, OrderRow } from '../../shared/types'
 import { defaultConfig } from '../../server/config/store'
 import { EMPTY_COST, EMPTY_COMMISSION, type Dataset } from '../../server/pipeline/dataset'
 import { computeSummary } from '../../server/pipeline/compute'
+import type { CommissionRecord, LeaderFeeRecord } from '../../server/readers/commissionSource'
+
+function commissionRecord(
+  partial: Partial<CommissionRecord> & Pick<CommissionRecord, 'platform' | 'orderNo' | 'amount'>,
+): CommissionRecord {
+  return {
+    sku: '',
+    mode: 'line',
+    feeType: '',
+    name: '',
+    selfOperated: false,
+    actualAmount: 0,
+    sourceFile: 'biz.xlsx',
+    sheet: 'Sheet1',
+    ...partial,
+  }
+}
+
+function leaderRecord(
+  partial: Partial<LeaderFeeRecord> & Pick<LeaderFeeRecord, 'platform' | 'orderNo' | 'amount'>,
+): LeaderFeeRecord {
+  return {
+    actualAmount: 0,
+    name: '',
+    selfOperated: false,
+    feeType: '',
+    sourceFile: 'biz.xlsx',
+    sheet: '团长订单',
+    ...partial,
+  }
+}
 
 function row(partial: Partial<OrderRow>): OrderRow {
   return {
@@ -202,12 +233,12 @@ describe('computeSummary', () => {
     ])
     dataset.commission = {
       records: [
-        { platform: '快手', orderNo: 'S1', sku: 'A', amount: 10, mode: 'line', sourceFile: 'biz.xlsx', sheet: 'Sheet1' },
-        { platform: '快手', orderNo: 'S2', sku: 'A', amount: 20, mode: 'line', sourceFile: 'biz.xlsx', sheet: 'Sheet1' },
-        { platform: '快手', orderNo: 'S3', sku: 'B', amount: 30, mode: 'line', sourceFile: 'biz.xlsx', sheet: 'Sheet1' },
-        { platform: '快手', orderNo: 'NOPE', sku: 'A', amount: 40, mode: 'line', sourceFile: 'biz.xlsx', sheet: 'Sheet1' },
+        commissionRecord({ platform: '快手', orderNo: 'S1', sku: 'A', amount: 10 }),
+        commissionRecord({ platform: '快手', orderNo: 'S2', sku: 'A', amount: 20 }),
+        commissionRecord({ platform: '快手', orderNo: 'S3', sku: 'B', amount: 30 }),
+        commissionRecord({ platform: '快手', orderNo: 'NOPE', sku: 'A', amount: 40 }),
       ],
-      leaderRecords: [{ platform: '快手', orderNo: 'L1', amount: 99, sourceFile: 'biz.xlsx', sheet: '团长订单' }],
+      leaderRecords: [leaderRecord({ platform: '快手', orderNo: 'L1', amount: 99 })],
       duplicateCount: 0,
       duplicateConflicts: 0,
       warnings: [],
@@ -241,8 +272,8 @@ describe('computeSummary', () => {
     ])
     dataset.commission = {
       records: [
-        { platform: '抖音', orderNo: 'DY1', sku: '', amount: 12, mode: 'order', sourceFile: 'biz.xlsx', sheet: '达人订单' },
-        { platform: '抖音', orderNo: 'DY2', sku: '', amount: 8, mode: 'order', sourceFile: 'biz.xlsx', sheet: '达人订单' },
+        commissionRecord({ platform: '抖音', orderNo: 'DY1', sku: '', amount: 12, mode: 'order' }),
+        commissionRecord({ platform: '抖音', orderNo: 'DY2', sku: '', amount: 8, mode: 'order' }),
       ],
       leaderRecords: [],
       duplicateCount: 0,
@@ -253,6 +284,99 @@ describe('computeSummary', () => {
     const pnl = summary.platforms.find((item) => item.platform === '抖音')!
     expect(pnl.commission).toBeCloseTo(12)
     expect(summary.commission.byPlatform.find((item) => item.platform === '抖音')?.refundRecords).toBe(1)
+  })
+
+  it('团长服务费计入毛利；与达人佣金金额相等时判重复只计一次', () => {
+    const dataset = datasetWith([
+      row({ platform: '抖音', orderNo: 'D1', sku: 'A', salesAmount: 100, sourceFile: '11月抖音订单.xlsx' }),
+      row({ platform: '抖音', orderNo: 'D2', sku: 'A', salesAmount: 100, sourceFile: '11月抖音订单.xlsx' }),
+      row({
+        platform: '抖音',
+        orderNo: 'D3',
+        sku: 'A',
+        salesAmount: 100,
+        orderStatus: '交易关闭',
+        afterSaleStatus: '退款成功',
+        sourceFile: '11月抖音订单.xlsx',
+      }),
+    ])
+    dataset.commission = {
+      records: [
+        commissionRecord({ platform: '抖音', orderNo: 'D1', sku: '', amount: 13.47, mode: 'order', feeType: '招商团长', name: '达人A' }),
+        commissionRecord({ platform: '抖音', orderNo: 'D2', sku: '', amount: 11.98, mode: 'order', feeType: '招商团长', name: '达人B' }),
+        commissionRecord({ platform: '抖音', orderNo: 'D3', sku: '', amount: 5, mode: 'order', feeType: '招商团长', name: '达人C' }),
+      ],
+      leaderRecords: [
+        leaderRecord({ platform: '抖音', orderNo: 'D1', amount: 1.5, name: '烽火传媒', feeType: '团长招商计划' }),
+        leaderRecord({ platform: '抖音', orderNo: 'D2', amount: 11.98, name: '知音星球切片', feeType: '团长招商计划' }),
+        leaderRecord({ platform: '抖音', orderNo: 'D3', amount: 5, name: '烽火传媒', feeType: '团长招商计划' }),
+      ],
+      duplicateCount: 0,
+      duplicateConflicts: 0,
+      warnings: [],
+    }
+    const summary = computeSummary(dataset, configWith())
+    const douyin = summary.platforms.find((pnl) => pnl.platform === '抖音')!
+    // D1：达人佣金 13.47（招商团长类型）与团长服务费 1.50 金额不等 → 两笔都计
+    // D2：达人佣金 11.98 与团长服务费 11.98 相等 → 重复，只计达人佣金一次
+    // D3：退款订单，两笔都不计毛利；业务口径仍计入重复统计
+    expect(douyin.commission).toBeCloseTo(13.47 + 11.98)
+    expect(douyin.leaderFee).toBeCloseTo(1.5)
+    expect(douyin.grossProfit).toBeCloseTo(200 - 20 - (13.47 + 11.98) - 1.5)
+    expect(summary.commission.leaderFeeRecords).toBe(3)
+    expect(summary.commission.leaderFeeTotal).toBeCloseTo(1.5 + 11.98 + 5)
+    expect(summary.commission.leaderFeeMatchedAmount).toBeCloseTo(1.5 + 11.98)
+    expect(summary.commission.leaderFeeCountedAmount).toBeCloseTo(1.5)
+    expect(summary.commission.dedupeRecords).toBe(2)
+    expect(summary.commission.dedupeAmount).toBeCloseTo(11.98 + 5)
+    expect(summary.commission.dedupeMatchedRecords).toBe(1)
+    expect(summary.commission.dedupeMatchedAmount).toBeCloseTo(11.98)
+    expect(summary.commission.leaderFeeRefundAmount).toBeCloseTo(5)
+    expect(summary.commission.warnings.some((warning) => warning.includes('重复 2 条'))).toBe(true)
+  })
+
+  it('自营判定：达人名称或团长机构含「洋奢」不计入外部达人/团长费用', () => {
+    const dataset = datasetWith([
+      row({ platform: '抖音', orderNo: 'S1', sku: 'A', salesAmount: 100 }),
+      row({ platform: '抖音', orderNo: 'S2', sku: 'A', salesAmount: 100 }),
+      row({ platform: '抖音', orderNo: 'S3', sku: 'A', salesAmount: 100 }),
+    ])
+    dataset.commission = {
+      records: [
+        commissionRecord({ platform: '抖音', orderNo: 'S1', sku: '', amount: 10, mode: 'order', name: '洋奢自营账号', selfOperated: true }),
+        commissionRecord({ platform: '抖音', orderNo: 'S2', sku: '', amount: 20, mode: 'order', name: '外部达人' }),
+        commissionRecord({ platform: '抖音', orderNo: 'S3', sku: '', amount: 30, mode: 'order', name: '外部达人' }),
+      ],
+      leaderRecords: [
+        // S1 达人自营（10 不计），团长机构外部 → 5 仍计入
+        leaderRecord({ platform: '抖音', orderNo: 'S1', amount: 5, name: '外部机构' }),
+        // S2 外部佣金 20 与团长服务费 20 相等 → 重复去重
+        leaderRecord({ platform: '抖音', orderNo: 'S2', amount: 20, name: '外部机构' }),
+        // S3 团长机构含「洋奢」→ 自营，7 不计
+        leaderRecord({ platform: '抖音', orderNo: 'S3', amount: 7, name: '洋奢自营机构', selfOperated: true }),
+      ],
+      duplicateCount: 0,
+      duplicateConflicts: 0,
+      warnings: [],
+    }
+    const summary = computeSummary(dataset, configWith())
+    const douyin = summary.platforms.find((pnl) => pnl.platform === '抖音')!
+    expect(douyin.commission).toBeCloseTo(20 + 30)
+    expect(douyin.leaderFee).toBeCloseTo(5)
+    expect(douyin.grossProfit).toBeCloseTo(300 - 30 - 50 - 5)
+    expect(summary.commission.totalRecords).toBe(2)
+    expect(summary.commission.matchedAmount).toBeCloseTo(50)
+    expect(summary.commission.selfOperatedRecords).toBe(1)
+    expect(summary.commission.selfOperatedAmount).toBeCloseTo(10)
+    expect(summary.commission.leaderFeeRecords).toBe(2)
+    expect(summary.commission.leaderFeeTotal).toBeCloseTo(25)
+    expect(summary.commission.leaderFeeSelfRecords).toBe(1)
+    expect(summary.commission.leaderFeeSelfAmount).toBeCloseTo(7)
+    expect(summary.commission.dedupeRecords).toBe(1)
+    expect(summary.commission.dedupeMatchedAmount).toBeCloseTo(20)
+    expect(summary.commission.leaderFeeCountedAmount).toBeCloseTo(5)
+    expect(summary.commission.warnings.some((warning) => warning.includes('达人名称含「洋奢」'))).toBe(true)
+    expect(summary.commission.warnings.some((warning) => warning.includes('团长机构含「洋奢」'))).toBe(true)
   })
 
   it('无订单源平台广告费默认不并入，开启后计入', () => {
@@ -278,9 +402,7 @@ describe('computeSummary', () => {
   it('佣金记录全部未匹配时提示检查商务订单是否当期数据', () => {
     const dataset = datasetWith([row({ orderNo: 'S1', salesAmount: 100, sku: 'A' })])
     dataset.commission = {
-      records: [
-        { platform: '快手', orderNo: 'OTHER-MONTH', sku: 'A', amount: 10, mode: 'line', sourceFile: 'biz.xlsx', sheet: 'Sheet1' },
-      ],
+      records: [commissionRecord({ platform: '快手', orderNo: 'OTHER-MONTH', sku: 'A', amount: 10 })],
       leaderRecords: [],
       duplicateCount: 0,
       duplicateConflicts: 0,

@@ -10,8 +10,8 @@ export interface CacheMeta {
   [key: string]: unknown
 }
 
-/** 缓存格式版本：与程序版本解耦，避免升级应用时无谓地丢弃缓存 */
-const CACHE_VERSION = '1.1.0'
+/** 缓存格式版本：与程序版本解耦，避免升级应用时无谓地丢弃缓存；商务订单新增归属/自营字段后升到 1.2.0 */
+const CACHE_VERSION = '1.2.0'
 
 export function cacheKey(filePath: string): string {
   return createHash('sha1').update(path.resolve(filePath)).digest('hex').slice(0, 16)

@@ -27,6 +27,7 @@ export async function buildExportWorkbook(summary: Summary, config: Config): Pro
     { header: '平台技术服务费', key: 'techFee', width: 16 },
     { header: '商业保险费', key: 'commercialInsurance', width: 14 },
     { header: '达人佣金', key: 'commission', width: 12 },
+    { header: '团长服务费', key: 'leaderFee', width: 12 },
     { header: '广告费', key: 'adSpend', width: 14 },
     { header: '粗算毛利', key: 'grossProfit', width: 14 },
     { header: '毛利率', key: 'grossMargin', width: 10 },
@@ -90,26 +91,75 @@ export async function buildExportWorkbook(summary: Summary, config: Config): Pro
     adSheet.addRow({ ...row, hasOrders: row.hasOrders ? '是' : '否' })
   }
 
-  const commissionSheet = workbook.addWorksheet('商务订单佣金')
+  const commissionSheet = workbook.addWorksheet('商务订单费用')
   commissionSheet.columns = [
     { header: '平台', key: 'platform', width: 10 },
-    { header: '佣金记录数', key: 'records', width: 12 },
-    { header: '佣金总额', key: 'amount', width: 14 },
-    { header: '计入毛利（结算订单）', key: 'matchedAmount', width: 18 },
-    { header: '已计入条数', key: 'matchedRecords', width: 12 },
-    { header: '退款订单不计金额', key: 'refundAmount', width: 16 },
-    { header: '未匹配金额', key: 'unmatchedAmount', width: 14 },
+    { header: '达人佣金记录数', key: 'records', width: 12 },
+    { header: '达人佣金总额', key: 'amount', width: 14 },
+    { header: '达人佣金计入毛利（结算订单）', key: 'matchedAmount', width: 20 },
+    { header: '达人佣金已计入条数', key: 'matchedRecords', width: 14 },
+    { header: '达人佣金退款不计', key: 'refundAmount', width: 14 },
+    { header: '达人佣金未匹配', key: 'unmatchedAmount', width: 14 },
+    { header: '团长服务费记录数', key: 'leaderRecords', width: 14 },
+    { header: '团长服务费总额（预估）', key: 'leaderAmount', width: 16 },
+    { header: '团长服务费计入毛利（去重后）', key: 'leaderCountedAmount', width: 22 },
+    { header: '团长服务费退款不计', key: 'leaderRefundAmount', width: 16 },
+    { header: '团长服务费未匹配', key: 'leaderUnmatchedAmount', width: 16 },
+    { header: '重复去重条数', key: 'dedupeRecords', width: 12 },
+    { header: '重复去重金额', key: 'dedupeAmount', width: 14 },
+    { header: '重复冲减-已结算', key: 'dedupeMatchedAmount', width: 16 },
+    { header: '自营-达人条数（不计）', key: 'selfRecords', width: 16 },
+    { header: '自营-达人金额（不计）', key: 'selfAmount', width: 16 },
+    { header: '自营-团长条数（不计）', key: 'leaderSelfRecords', width: 16 },
+    { header: '自营-团长金额（不计）', key: 'leaderSelfAmount', width: 16 },
   ]
-  for (const row of summary.commission.byPlatform) commissionSheet.addRow(row)
-  commissionSheet.addRow({
-    platform: '合计',
-    records: summary.commission.totalRecords,
-    amount: summary.commission.totalAmount,
-    matchedAmount: summary.commission.matchedAmount,
-    matchedRecords: summary.commission.matchedRecords,
-    refundAmount: summary.commission.refundAmount,
-    unmatchedAmount: summary.commission.unmatchedAmount,
-  })
+  const roundMoney = (value: number) => Math.round(value * 100) / 100
+  const roundCommissionRow = <T extends object>(row: T): T => {
+    const source = row as Record<string, unknown>
+    const rounded: Record<string, unknown> = {}
+    for (const key of [
+      'amount',
+      'matchedAmount',
+      'refundAmount',
+      'unmatchedAmount',
+      'leaderAmount',
+      'leaderCountedAmount',
+      'leaderRefundAmount',
+      'leaderUnmatchedAmount',
+      'dedupeAmount',
+      'dedupeMatchedAmount',
+      'selfAmount',
+      'leaderSelfAmount',
+    ]) {
+      rounded[key] = roundMoney(Number(source[key] ?? 0))
+    }
+    return { ...row, ...rounded }
+  }
+  for (const row of summary.commission.byPlatform) commissionSheet.addRow(roundCommissionRow(row))
+  const commissionTotals = summary.commission
+  commissionSheet.addRow(
+    roundCommissionRow({
+      platform: '合计',
+      records: commissionTotals.totalRecords,
+      amount: commissionTotals.totalAmount,
+      matchedAmount: commissionTotals.matchedAmount,
+      matchedRecords: commissionTotals.matchedRecords,
+      refundAmount: commissionTotals.refundAmount,
+      unmatchedAmount: commissionTotals.unmatchedAmount,
+      leaderRecords: commissionTotals.leaderFeeRecords,
+      leaderAmount: commissionTotals.leaderFeeTotal,
+      leaderCountedAmount: commissionTotals.leaderFeeCountedAmount,
+      leaderRefundAmount: commissionTotals.leaderFeeRefundAmount,
+      leaderUnmatchedAmount: commissionTotals.leaderFeeUnmatchedAmount,
+      dedupeRecords: commissionTotals.dedupeRecords,
+      dedupeAmount: commissionTotals.dedupeAmount,
+      dedupeMatchedAmount: commissionTotals.dedupeMatchedAmount,
+      selfRecords: commissionTotals.selfOperatedRecords,
+      selfAmount: commissionTotals.selfOperatedAmount,
+      leaderSelfRecords: commissionTotals.leaderFeeSelfRecords,
+      leaderSelfAmount: commissionTotals.leaderFeeSelfAmount,
+    }),
+  )
 
   const customCostEntries = Object.entries(config.customCosts)
   if (customCostEntries.length) {
@@ -130,6 +180,12 @@ export async function buildExportWorkbook(summary: Summary, config: Config): Pro
     ['计费口径 ·「件」', '结算商品数量（订单商品数量字段在预估结算订单上的汇总，退款订单不计）'],
     ['排除刷单/测试订单', config.filters.excludeTestOrders ? '是' : '否'],
     ['无订单源平台广告费并入毛利', config.filters.includeAdPlatformsWithoutOrders ? '是' : '否'],
+    [
+      '商务费用口径',
+      '达人佣金取预估佣金支出/预估推广佣金/带货费用；团长服务费取预估服务费收入；仅匹配到本期预估结算订单时计入毛利',
+    ],
+    ['商务费用自营判定', '达人名称或团长机构明确含「洋奢」→ 视为自营，不计入毛利'],
+    ['商务费用交叉校验', '同一订单团长服务费与达人佣金金额相等（±0.01）→ 判重复，只计达人佣金一次；金额不等则两笔均计'],
   ]
   const formatFee = (fee: { mode: string; perUnit: number; total: number }): { mode: string; value: string } => ({
     mode: fee.mode === 'total' ? '直接填写总额' : '按件单价 × 结算商品数量',
